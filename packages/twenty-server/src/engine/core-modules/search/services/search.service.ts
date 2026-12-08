@@ -170,35 +170,48 @@ export class SearchService {
     for (const objectMetadataItemChunk of filteredObjectMetadataItemsChunks) {
       const recordsWithObjectMetadataItems = await Promise.all(
         objectMetadataItemChunk.map(async (flatObjectMetadata) => {
-          return this.workspaceOrmManager.executeInWorkspaceContext(
-            async () => {
-              const repository =
-                this.workspaceOrmManager.getRepository<ObjectRecord>(
-                  flatObjectMetadata.nameSingular,
-                  { useReplica: true },
-                );
+          try {
+            return await this.workspaceOrmManager.executeInWorkspaceContext(
+              async () => {
+                const repository =
+                  this.workspaceOrmManager.getRepository<ObjectRecord>(
+                    flatObjectMetadata.nameSingular,
+                    { useReplica: true },
+                  );
 
-              return {
-                objectMetadataItem: flatObjectMetadata,
-                records: await this.buildSearchQueryAndGetRecordsWithFallback({
-                  entityManager: repository,
-                  flatObjectMetadata,
-                  flatFieldMetadataMaps,
-                  searchObjectRankByNameSingular,
-                  searchInput,
-                  searchTerms: formatSearchTerms(searchInput, 'and'),
-                  searchTermsOr: formatSearchTerms(searchInput, 'or'),
-                  limit: limit as number,
-                  filter: filter ?? ({} as ObjectRecordFilter),
-                  after,
-                }),
-              };
-            },
-          );
+                return {
+                  objectMetadataItem: flatObjectMetadata,
+                  records: await this.buildSearchQueryAndGetRecordsWithFallback({
+                    entityManager: repository,
+                    flatObjectMetadata,
+                    flatFieldMetadataMaps,
+                    searchObjectRankByNameSingular,
+                    searchInput,
+                    searchTerms: formatSearchTerms(searchInput, 'and'),
+                    searchTermsOr: formatSearchTerms(searchInput, 'or'),
+                    limit: limit as number,
+                    filter: filter ?? ({} as ObjectRecordFilter),
+                    after,
+                  }),
+                };
+              },
+            );
+          } catch (error) {
+            this.logger.warn(
+              `Search failed for object ${flatObjectMetadata.nameSingular}`,
+              {
+                reason: error instanceof Error ? error.message : String(error),
+              },
+            );
+
+            return undefined;
+          }
         }),
       );
 
-      allRecordsWithObjectMetadataItems.push(...recordsWithObjectMetadataItems);
+      allRecordsWithObjectMetadataItems.push(
+        ...recordsWithObjectMetadataItems.filter(isDefined),
+      );
     }
 
     return allRecordsWithObjectMetadataItems;
@@ -238,6 +251,7 @@ export class SearchService {
         }
 
         return (
+          isSearchable &&
           includedObjectNameSingulars.includes(nameSingular) &&
           !excludedObjectNameSingulars.includes(nameSingular)
         );
