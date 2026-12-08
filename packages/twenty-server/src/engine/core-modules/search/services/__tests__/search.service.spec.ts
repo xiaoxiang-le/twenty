@@ -1,4 +1,9 @@
+import { Logger } from '@nestjs/common';
+import { QueryFailedError } from 'typeorm';
+
 import { SearchService } from 'src/engine/core-modules/search/services/search.service';
+import { type QueryFailedErrorWithCode } from 'src/engine/api/graphql/workspace-query-runner/utils/workspace-query-runner-graphql-api-exception-handler.util';
+import { POSTGRESQL_ERROR_CODES } from 'src/engine/workspace-query-executor/constants/postgres-error-codes.constants';
 import { type ApplicationTranslationCatalogService } from 'src/engine/metadata-modules/application-translation-catalog/services/application-translation-catalog.service';
 import { type WorkspaceManyOrAllFlatEntityMapsCacheService } from 'src/engine/metadata-modules/flat-entity/services/workspace-many-or-all-flat-entity-maps-cache.service';
 import { type FlatObjectMetadata } from 'src/engine/metadata-modules/flat-object-metadata/types/flat-object-metadata.type';
@@ -76,13 +81,26 @@ describe('SearchService', () => {
 
   describe('getAllRecordsWithObjectMetadataItems', () => {
     it('skips an object whose search query fails and keeps the others', async () => {
+      const loggerWarnSpy = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => {});
+
       workspaceOrmManager.executeInWorkspaceContext.mockImplementation(
         async (callback: () => Promise<unknown>) => callback(),
       );
       workspaceOrmManager.getRepository.mockReturnValue({});
+
+      const missingSearchVectorError =
+        new QueryFailedError(
+          'SELECT 1',
+          [],
+          new Error('column searchVector does not exist'),
+        ) as QueryFailedErrorWithCode;
+      missingSearchVectorError.code = POSTGRESQL_ERROR_CODES.UNDEFINED_COLUMN;
+
       jest
         .spyOn(service, 'buildSearchQueryAndGetRecordsWithFallback')
-        .mockRejectedValueOnce(new Error('column searchVector does not exist'))
+        .mockRejectedValueOnce(missingSearchVectorError)
         .mockResolvedValueOnce([{ id: 'record-id' }]);
 
       const company = buildFlatObject({
@@ -111,6 +129,10 @@ describe('SearchService', () => {
       expect(result).toHaveLength(1);
       expect(result[0].objectMetadataItem.nameSingular).toBe('person');
       expect(workspaceOrmManager.executeInWorkspaceContext).toHaveBeenCalledTimes(2);
+      expect(loggerWarnSpy).toHaveBeenCalledWith(
+        'Search failed for object company',
+        { reason: 'column searchVector does not exist' },
+      );
     });
   });
 });

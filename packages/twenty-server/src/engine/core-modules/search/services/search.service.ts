@@ -14,7 +14,7 @@ import {
   getLinkFaviconUrl,
   isDefined,
 } from 'twenty-shared/utils';
-import { Brackets, type ObjectLiteral } from 'typeorm';
+import { Brackets, QueryFailedError, type ObjectLiteral } from 'typeorm';
 
 import { type APP_LOCALES } from 'twenty-shared/translations';
 
@@ -23,6 +23,8 @@ import { type ObjectRecordFilter } from 'src/engine/api/graphql/workspace-query-
 import { CommonQueryParser } from 'src/engine/api/common/common-query-parsers/common-query.parser';
 import { encodeCursorData } from 'src/engine/api/common/utils/cursors.util';
 import { isQueryCanceledError } from 'src/engine/api/graphql/workspace-query-runner/utils/is-query-canceled-error.util';
+import { type QueryFailedErrorWithCode } from 'src/engine/api/graphql/workspace-query-runner/utils/workspace-query-runner-graphql-api-exception-handler.util';
+import { POSTGRESQL_ERROR_CODES } from 'src/engine/workspace-query-executor/constants/postgres-error-codes.constants';
 import { FileUrlService } from 'src/engine/core-modules/file/file-url/file-url.service';
 import { extractFileIdFromUrl } from 'src/engine/core-modules/file/files-field/utils/extract-file-id-from-url.util';
 import { OTHER_STANDARD_OBJECT_SEARCH_RANK } from 'src/engine/core-modules/search/constants/standard-objects-search-rank.constant';
@@ -197,11 +199,17 @@ export class SearchService {
               },
             );
           } catch (error) {
+            if (
+              !(error instanceof QueryFailedError) ||
+              (error as QueryFailedErrorWithCode).code !==
+                POSTGRESQL_ERROR_CODES.UNDEFINED_COLUMN
+            ) {
+              throw error;
+            }
+
             this.logger.warn(
               `Search failed for object ${flatObjectMetadata.nameSingular}`,
-              {
-                reason: error instanceof Error ? error.message : String(error),
-              },
+              { reason: error.message },
             );
 
             return undefined;
